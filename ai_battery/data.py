@@ -6,6 +6,7 @@
 ~/.claude/jam.json           Gemini default model family and effort, shared with the ask-gemini skill.
 ~/.claude/ai-battery-agy-models.json  the models agy offers now (agy models, free), read once a day.
 ~/.claude/ai-battery.json    this widget's own settings (position, shown or hidden, hidden rings, theme, opacity, alerts).
+~/.claude/ai-battery-status.json   which services are connected (connection.py). Peddy reads it too.
 ~/.claude/ai-battery-history.json  past readings for the forecast and the alerts already shown (watch.py).
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ CLAUDE_USAGE = HOME / "claude-usage.json"
 JAM_CONFIG = HOME / "jam.json"
 SETTINGS = HOME / "ai-battery.json"
 HISTORY = HOME / "ai-battery-history.json"
+STATUS = HOME / "ai-battery-status.json"
 AGY_MODELS = HOME / "ai-battery-agy-models.json"
 SAVED = HOME / "jam-saved.json"   # tokens agy read instead of Claude, written by the skill
 
@@ -44,6 +46,11 @@ KNOWN = [
 # "Gemini Neon (High)", "Gemini 4 Neon (High)", "Claude Opus 5.5 (Low)"; a preview does not match
 FAMILY = re.compile(r"(?:Gemini|Claude)(?: (?P<v1>\d[\d.]*))? ([A-Za-z]+)(?: (?P<v2>\d[\d.]*))? \((\w+)\)")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+NO_AGY = "agy를 찾지 못했어요"
+AGY_SIGN_IN = "agy 로그인이 필요해요. 터미널에서 agy login을 실행해 주세요"
+# "Please sign in to view account usage. ...", "not signed in; run 'agy login' to sign in"
+SIGNED_OUT = re.compile(r"sign in to view|not signed in|not logged in|signed out", re.I)
+AGY_KEY = "gemini:antigravity"  # the name of agy's sign-in in the Windows Credential Manager
 
 
 def read_json(path: Path) -> dict:
@@ -164,17 +171,37 @@ def span(secs: float) -> str:
     return f"{mm}분 뒤"
 
 
+def _agy_exe() -> str:
+    return shutil.which("agy") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe")
+
+
+def agy_installed() -> bool:
+    return Path(_agy_exe()).exists()
+
+
+def agy_saved_sign_in() -> bool | None:
+    """Does Windows keep a sign-in for agy? Only the names are listed, never what is in them. None = cannot tell."""
+    try:
+        p = subprocess.run(["cmdkey", "/list"], stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+                           creationflags=NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None if p.returncode else AGY_KEY.encode() in (p.stdout or b"")
+
+
 def _agy(args: list[str], timeout: float) -> tuple[str, str]:
     """(what agy printed, error): run agy without a window."""
-    agy = shutil.which("agy") or str(Path(os.environ.get("LOCALAPPDATA", "")) / "agy" / "bin" / "agy.exe")
-    if not Path(agy).exists() and not shutil.which("agy"):
-        return "", "agy를 찾지 못했어요"
+    agy = _agy_exe()
+    if not agy_installed():
+        return "", NO_AGY
     try:
         p = subprocess.run([agy, *args], stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=timeout, creationflags=NO_WINDOW, cwd=str(Path.home()))
     except (OSError, subprocess.TimeoutExpired) as e:
         return "", f"agy {args[0]} 실패: {e}"
-    return (p.stdout or b"").decode("utf-8", "replace"), ""
+    said = (p.stdout or b"").decode("utf-8", "replace")
+    why = (p.stderr or b"").decode("utf-8", "replace")
+    return said, AGY_SIGN_IN if not said.strip() and SIGNED_OUT.search(why) else ""
 
 
 def refresh_models(timeout: float = 90) -> str:
@@ -186,7 +213,7 @@ def refresh_models(timeout: float = 90) -> str:
     names = [ln.split("\t")[-1].strip() for ln in raw.splitlines()]  # "gemini-helium-high<TAB>Gemini Helium (High)"
     names = [n for n in names if FAMILY.fullmatch(n)]
     if not names:
-        return "agy models 결과가 없어요"
+        return AGY_SIGN_IN if SIGNED_OUT.search(raw) else "agy models 결과가 없어요"
     write_json(AGY_MODELS, {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "models": names})
     return ""
 
@@ -202,6 +229,8 @@ def refresh_jam(timeout: float = 90) -> str:
         data = {}
     groups = ((data.get("command") or {}).get("data") or {}).get("groups") or []
     if not groups:
+        if SIGNED_OUT.search(raw):
+            return AGY_SIGN_IN
         return (data.get("error") or "agy usage 결과가 없어요").splitlines()[0][:200]
     write_json(JAM_USAGE, {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "groups": [
         {"name": g.get("name"), "windows": [{"window": b.get("window"), "remaining": b.get("remaining_fraction"),

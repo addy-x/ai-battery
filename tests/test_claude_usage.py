@@ -15,6 +15,7 @@ def run(monkeypatch):
     """run([results of fetch in order]) -> (result, number of renewals); nothing real is called."""
     monkeypatch.setattr(cu, "_next_renewal", 0.0)
     monkeypatch.setattr(cu, "needs_login", lambda: False)
+    monkeypatch.setattr(cu, "online", lambda: True)
     renewed = []
     monkeypatch.setattr(cu, "renew", lambda: renewed.append(1))
 
@@ -34,6 +35,13 @@ def test_expired_sign_in_is_renewed_and_read_again(run):
 def test_no_renewal_when_it_works_or_is_offline(run):
     assert run([OK]) == (OK, 0)
     assert run([OFFLINE]) == (OFFLINE, 0)
+
+
+def test_an_expired_sign_in_without_a_network_is_not_refused(run, monkeypatch):
+    monkeypatch.setattr(cu, "online", lambda: False)
+    assert run([EXPIRED]) == ((None, cu.OFFLINE, 1), 0)
+    monkeypatch.setattr(cu, "online", lambda: True)
+    assert run([EXPIRED, OK]) == (OK, 1)  # and it does not wait an hour once the network is back
 
 
 def test_failed_renewal_waits_unless_you_ask(run):

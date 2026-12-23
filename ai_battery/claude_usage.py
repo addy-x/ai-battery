@@ -43,6 +43,8 @@ RENEW_MODEL_FIXED = "claude-haiku-5-5"     # last try, when the alias and the mo
 NO_MODEL = re.compile(r"issue with the selected model|not_found_error|model\b[^\n]*\b(?:not exist|not found)", re.I)
 RENEW_EVERY = 60 * 60   # after a renewal that did not help, wait this long before the next (seconds)
 RENEW_FAILED = "Claude 로그인이 만료됐어요. 터미널에서 claude를 열고 /login 해 주세요"
+NOT_SIGNED_IN = "Claude Code 로그인 정보가 없어요"
+OFFLINE = "인터넷에 연결되면 Claude 사용량을 다시 읽을게요"
 LOGIN_NEEDED = "Claude 로그인 기간이 끝났어요. 다시 로그인해야 사용량을 읽을 수 있어요"
 
 log = logging.getLogger("ai_battery")
@@ -65,9 +67,9 @@ def _token() -> tuple[str | None, str]:
     try:
         o = json.loads(CRED.read_text(encoding="utf-8")).get("claudeAiOauth") or {}
     except (OSError, ValueError):
-        return None, "Claude Code 로그인 정보가 없어요"
+        return None, NOT_SIGNED_IN
     if not o.get("accessToken"):
-        return None, "Claude Code 로그인 정보가 없어요"
+        return None, NOT_SIGNED_IN
     if (o.get("expiresAt") or 0) / 1000 < time.time():
         return None, "로그인 토큰이 만료됐어요. Claude Code를 한 번 쓰면 갱신돼요"
     return o["accessToken"], o.get("subscriptionType") or ""
@@ -181,6 +183,41 @@ def needs_login() -> bool:
     return not o.get("refreshToken")
 
 
+def sign_in() -> str | None:
+    """'on', 'login' (it reached its time limit: only a new sign-in helps) or 'off' (never signed in, or signed
+    out). None = the file cannot be read just now. Signing out removes the sign-in; the time limit empties its tokens."""
+    try:
+        cred = json.loads(CRED.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return "off"
+    except (OSError, ValueError):
+        return None
+    o = cred.get("claudeAiOauth") if isinstance(cred, dict) else None
+    if not isinstance(o, dict) or not o:
+        return "off"
+    fresh = o.get("accessToken") and (o.get("expiresAt") or 0) / 1000 >= time.time()
+    return "on" if o.get("refreshToken") or fresh else "login"
+
+
+def stamp() -> int | None:
+    """Changes whenever the sign-in file is written."""
+    try:
+        return CRED.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def online(url: str = URL) -> bool:
+    """Does the server answer at all? Asked without the sign-in."""
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "claude-usage-widget"}), timeout=10).close()
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError):  # URLError is an OSError
+        return False
+    return True
+
+
 def login():
     """Open a console window running `claude auth login`; it opens the browser to sign in.
     Returns the process, so the caller can read the usage again once it ends."""
@@ -222,6 +259,8 @@ def fetch_renewing(force: bool = False) -> tuple[dict | None, str, int]:
         if needs_login():  # renewing cannot help; running claude would only fail again
             return None, LOGIN_NEEDED, 2
         if force or time.monotonic() >= _next_renewal:
+            if not online():  # an expired sign-in without a network is not a sign-in that was refused
+                return None, OFFLINE, 1
             _next_renewal = time.monotonic() + RENEW_EVERY
             renew()
             got = fetch()

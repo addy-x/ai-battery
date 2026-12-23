@@ -11,7 +11,7 @@ NOW = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
     """Every file the widget touches lives in tmp_path, never the real ~/.claude."""
-    for name in ("JAM_USAGE", "CLAUDE_USAGE", "JAM_CONFIG", "SETTINGS", "SAVED", "HISTORY", "AGY_MODELS"):
+    for name in ("JAM_USAGE", "CLAUDE_USAGE", "JAM_CONFIG", "SETTINGS", "SAVED", "HISTORY", "AGY_MODELS", "STATUS"):
         monkeypatch.setattr(data, name, tmp_path / getattr(data, name).name)
     monkeypatch.setattr(claude_usage, "OUT", tmp_path / "claude-usage.json")
     monkeypatch.setattr(claude_usage, "CRED", tmp_path / ".credentials.json")

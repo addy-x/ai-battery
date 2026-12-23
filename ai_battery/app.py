@@ -1,7 +1,8 @@
 """A small see-through gauge widget for Gemini and Claude, plus a tray icon.
 
 Collapsed: one ring per quota (5-hour remaining, number inside) with the weekly bar beside it:
-Gemini, Antigravity Claude-GPT (shown once agy has reported it) and Claude.
+Gemini, Antigravity Claude-GPT (shown once agy has reported it) and Claude. Only connected services are
+shown (connection.py); without any, a few words on how to connect one.
 
 Space with the mouse over the widget:
   tap (no mouse movement while Space is down) -> the detail panel opens and stays; tap again to close it
@@ -28,6 +29,7 @@ from ctypes import wintypes
 from PIL import ImageTk
 
 from . import claude_usage, data, opacity, ring, theme, watch
+from .connection import LOGIN, OFF, ON, Connection
 
 APP_NAME = "AI Battery"
 KEY = "#010203"  # transparent colour: the corners outside the rounded panel
@@ -36,6 +38,7 @@ ALPHA_OPEN = 0.97                 # the open panel is at least this solid; the s
 CLAUDE_EVERY_MS = 5 * 60 * 1000   # the usage endpoint is free; every 5 minutes is plenty
 MODELS_EVERY_MS = 24 * 60 * 60 * 1000  # which models agy offers
 MODELS_RETRY_MS = 60 * 60 * 1000       # after a failure (at sign-in the network may not be up yet)
+AGY_LOOK_MS = 60 * 1000            # whether agy was installed, or signed in or out
 LOGIN_REMIND_S = 60 * 60          # "나중에" on the sign-in window: ask again after this long (seconds)
 REDRAW_MS = 3000                  # re-read the files (the skill updates them after each call)
 POLL_MS = 30
@@ -43,6 +46,11 @@ LEAVE_CLOSE_MS = 300  # the open panel closes once the mouse has been outside it
 MOVE_START_PX = 6                 # mouse movement while Space is down that turns a tap into a move
 EFFORT_LABEL = {"low": "Low", "medium": "Med", "high": "High", "xhigh": "XHigh"}
 VK_SPACE = 0x20
+HOW_TO_CONNECT = ("연결된 서비스가 없어요", "Claude: 터미널에서 claude auth login", "Gemini: 터미널에서 agy login",
+                  "로그인하면 저절로 나타나요")
+ALL_HIDDEN = ("켜 둔 항목이 없어요", "트레이 메뉴의 '표시할 항목'에서 켜 주세요")
+SIGN_IN_AGAIN = {"gemini": "터미널에서 agy login을 실행해 주세요", "ag": "터미널에서 agy login을 실행해 주세요",
+                 "claude": "트레이 메뉴에서 'Claude 다시 로그인…'을 눌러 주세요"}
 
 log = logging.getLogger("ai_battery")
 
@@ -200,8 +208,11 @@ class Widget:
         self.settings = data.read_json(data.SETTINGS)
         self.theme = theme.current(self.theme_choice())
         self.watch = watch.Watch()
+        self.connection = Connection()
+        self.states = self.connection.states()
         self.opacity_window: opacity.OpacityWindow | None = None
         self.notify = None  # set by the tray: fn(message, title)
+        self.refresh_menu = lambda: None  # set by the tray
         self.images: list[ImageTk.PhotoImage] = []  # the canvas does not keep its pictures alive
         self.open = False
         self.away = 0
@@ -232,6 +243,7 @@ class Widget:
         self.root.after(REDRAW_MS, self.tick)
         self.refresh_claude()
         self.refresh_models()
+        self.look_at_agy()
 
     def px(self, v: float) -> int:
         return int(round(v * self.s))
@@ -363,13 +375,15 @@ class Widget:
         return quota not in self.settings.get("hide", [])
 
     def visible(self) -> list[tuple[str, dict | None, str]]:
-        """(quota, usage, colour) of the rings to draw. Antigravity's is left out until agy has
-        reported it, unless it is the only one chosen."""
+        """(quota, usage, colour) of the rings to draw. No usage for one that needs a new sign-in."""
         t = self.theme
-        rows = [("gemini", data.jam_usage(), t.gemini), ("ag", data.ag_claude_usage(), t.ag_claude),
-                ("claude", data.claude_usage(), t.claude)]
-        rows = [r for r in rows if self.shown(r[0])]
-        return [r for r in rows if r[0] != "ag" or r[1] is not None] or rows
+        rows = {"gemini": (data.jam_usage, t.gemini), "ag": (data.ag_claude_usage, t.ag_claude),
+                "claude": (data.claude_usage, t.claude)}
+        return [(q, rows[q][0]() if self.states[q] == ON else None, rows[q][1]) for q in self.connected()]
+
+    def connected(self) -> list[str]:
+        """The connected services, without those switched off in the tray."""
+        return [q for q in watch.NAMES if self.states[q] != OFF and self.shown(q)]
 
     def gauge(self, x: int, y: int, quota: str, usage: dict | None, base: str) -> int:
         """ADDX's mark: the 5-hour window as a ring with what is left in it, the week as a bar beside.
@@ -383,10 +397,11 @@ class Widget:
         old = watch.stale(quota, usage)
         ink = lambda rem: theme.mix(colour(t, rem, base), t.bg, 0.6) if old else colour(t, rem, base)
         self.picture(x, y, ring.ring(d, 4 * self.s, h5, ink(h5), t.track, t.bg))
-        n = "-" if h5 is None else str(round(h5 * 100))
+        again = self.states[quota] == LOGIN
+        n = "!" if again else "-" if h5 is None else str(round(h5 * 100))
         size = 7 if n == "100" else 8
         self.cv.create_text(x + d // 2, y + d // 2, text=n, font=(self.font_n, size),
-                            fill=t.muted if old or h5 is None else colour(t, h5, t.text))
+                            fill=t.warn if again else t.muted if old or h5 is None else colour(t, h5, t.text))
         bh, bw = p(24), p(4)
         self.picture(x + d + p(4), y + (d - bh) // 2, ring.bar(bw, bh, wk, ink(wk), t.track, t.bg))
         return d + p(4) + bw
@@ -409,13 +424,15 @@ class Widget:
                 when = "리셋됨" if wv["reset_passed"] else data.until(wv["resets_at"])
                 lines.append(f"{name} {pct(wv['remaining'])}" + (f" · {when}" if when else ""))
         age = (usage or {}).get("age_min")
-        if usage is None:
+        if self.states[quota] == LOGIN:
+            lines = ["다시 로그인이 필요해요", SIGN_IN_AGAIN[quota]]
+        elif usage is None:
             lines = ["아직 읽은 값이 없어요"]
         elif age is not None:
             lines.append("방금 읽음" if age < 1 else f"{age}분 전에 읽음" if age < 120 else f"{age // 60}시간 전에 읽음")
             if watch.stale(quota, usage):
                 lines[-1] += " · 오래된 값이에요"
-        soon = "" if watch.stale(quota, usage) else self.watch.forecast(quota)
+        soon = "" if usage is None or watch.stale(quota, usage) else self.watch.forecast(quota)
         if soon:
             lines.insert(-1, soon)
         yy = y + p(22)
@@ -439,6 +456,15 @@ class Widget:
             self.chips[r] = self.chips[t] = (kind, value)
         return w
 
+    def words(self, x: int, y: int) -> int:
+        """In place of the rings when there is none to draw. Returns the height used."""
+        title, *lines = ALL_HIDDEN if any(s != OFF for s in self.states.values()) else HOW_TO_CONNECT
+        p, t = self.px, self.theme
+        self.cv.create_text(x, y + p(8), text=title, fill=t.text, font=self.font_b, anchor="w")
+        for n, line in enumerate(lines):
+            self.cv.create_text(x, y + p(25 + 15 * n), text=line, fill=t.muted, font=self.font_s, anchor="w")
+        return p(18 + 15 * len(lines))
+
     def draw(self) -> None:
         p = self.px
         self.theme = t = theme.current(self.theme_choice())  # follows Windows while running
@@ -450,6 +476,10 @@ class Widget:
         if not self.open:  # as small as it gets: the gauges side by side
             pad = p(6)
             x = pad
+            if not self.connected():
+                h = self.words(p(12), p(8)) + p(16)
+                self.finish(self.cv.bbox("all")[2] + p(12), h, p(14))
+                return
             for quota, usage, base in self.visible():
                 x += self.gauge(x, pad, quota, usage, base) + p(8)
             w, h = x - p(8) + pad, p(RING) + 2 * pad
@@ -460,7 +490,16 @@ class Widget:
         saved = data.saved_tokens()
         for quota, usage, base in self.visible():
             y += self.row(pad, y, quota, usage, base) + p(4)
+        if not self.connected():
+            y += self.words(pad, y) + p(4)
         y -= p(4)
+        if self.states["gemini"] == OFF:  # the model and effort are agy's
+            y += p(4)
+            if self.status:
+                self.cv.create_text(pad, y + p(6), text=self.status, fill=t.muted, font=self.font_s, anchor="w")
+                y += p(16)
+            self.open_panel_end(w, y, pad)
+            return
         cfg = data.jam_config()
         fam, eff = data.effective(cfg)
         y += p(4)
@@ -488,6 +527,10 @@ class Widget:
             self.cv.create_text(pad, y + p(6), fill=t.muted, font=self.font_s, anchor="w",
                                 text=f"agy가 대신 읽은 양(추정): 오늘 {data.tokens(saved['today'])} · 누적 {data.tokens(saved['total'])} 토큰")
             y += p(16)
+        self.open_panel_end(w, y, pad)
+
+    def open_panel_end(self, w: int, y: int, pad: int) -> None:
+        p, t = self.px, self.theme
         self.cv.create_text(pad, y + p(6), text="Space: 열기·닫기 · Space 누른 채 움직이면 이동",
                             fill=t.muted, font=self.font_s, anchor="w")
         y += p(16)
@@ -509,14 +552,30 @@ class Widget:
 
     # ---- refresh -------------------------------------------------------------------------------
 
+    def connect(self) -> None:
+        """See which services are connected now, keep it for Peddy, and read one that has just been connected."""
+        before, self.states = self.states, self.connection.states()
+        self.connection.save(self.states)
+        if self.states == before:
+            return
+        log.info("connected: %s", self.states)
+        new = [q for q in self.states if self.states[q] == ON != before[q]]
+        if "claude" in new:
+            self.refresh_claude(schedule=False, force=False)
+        elif self.states["claude"] == OFF:
+            self.sign_in_needed = self.login_needed = False
+        if "gemini" in new:
+            self.refresh_jam()
+        self.refresh_menu()
+
     def check(self) -> None:
         """Record the readings and show what crossed 30% or 10%, or filled up again, once. A hidden
-        ring still gets recorded but does not alert."""
+        ring still gets recorded but does not alert, nor does one that is not connected."""
         alerts = []
         for quota, usage in (("gemini", data.jam_usage()), ("ag", data.ag_claude_usage()),
                              ("claude", data.claude_usage())):
             got = self.watch.update({quota: usage})
-            if self.shown(quota):
+            if self.shown(quota) and self.states[quota] == ON:
                 alerts += got
         if alerts and self.settings.get("alerts", True):
             self.notify("\n".join(alerts)[:255], "AI 남은 사용량")
@@ -528,6 +587,10 @@ class Widget:
                 self.check()
             except Exception:  # noqa: BLE001 - an alert must never stop the widget
                 log.exception("alerts")
+        try:
+            self.connect()
+        except Exception:  # noqa: BLE001 - e.g. the disk is full; the states of before stay
+            log.exception("connections")
         try:
             if not self.space:
                 self.draw()
@@ -545,9 +608,13 @@ class Widget:
             self.jobs.put((done, result))
         threading.Thread(target=run, daemon=True).start()
 
-    def refresh_claude(self, schedule: bool = True) -> None:
+    def refresh_claude(self, schedule: bool = True, force: bool | None = None) -> None:
         def fetch():
-            _, err, code = claude_usage.fetch_renewing(force=not schedule)
+            _, err, code = claude_usage.fetch_renewing(force=not schedule if force is None else force)
+            if code == 2 and claude_usage.sign_in() == OFF:  # nothing to renew, and nothing to nag about
+                self.sign_in_needed = self.login_needed = False
+                return "" if schedule else claude_usage.NOT_SIGNED_IN
+            self.connection.claude_answered(code)
             self.sign_in_needed = code == 2
             self.login_needed = code == 2 and err == claude_usage.LOGIN_NEEDED
             return err
@@ -630,16 +697,32 @@ class Widget:
         self.background(proc.wait, done)
 
     def refresh_jam(self) -> None:
-        self.background(lambda: data.refresh_jam() or data.refresh_models(), self.after_refresh)
+        def read():
+            err = data.refresh_jam()
+            self.connection.agy_answered(err)
+            return err or data.refresh_models()
+        self.background(read, self.after_refresh)
+
+    def look_at_agy(self) -> None:
+        """Every AGY_LOOK_MS: ask agy only when something about it has changed."""
+        def look() -> None:
+            if self.connection.agy_moved():
+                self.connection.agy_answered(data.refresh_models())
+        self.background(look, lambda _: self.root.after(AGY_LOOK_MS, self.look_at_agy))
 
     def refresh_models(self) -> None:
+        def ask():
+            err = data.refresh_models()
+            self.connection.agy_answered(err)
+            return err
+
         def done(err) -> None:
             if err:
                 log.warning("agy models: %s", err)
             self.root.after(MODELS_RETRY_MS if err else MODELS_EVERY_MS, self.refresh_models)
             if not self.space:
                 self.draw()
-        self.background(data.refresh_models, done)
+        self.background(ask, done)
 
     def after_refresh(self, err) -> None:
         self.status = err or ""
@@ -669,9 +752,13 @@ class Widget:
     def flip_shown(self, quota: str) -> None:
         """From the tray thread. Changed at once so the menu's tick is right; saved on the Tk thread."""
         hide = set(self.settings.get("hide", [])) ^ {quota}
-        if len(hide) < len(watch.NAMES):  # at least one ring stays
+        if self.can_flip(quota):
             self.settings["hide"] = sorted(hide)
             self.call(self.save_and_draw)
+
+    def can_flip(self, quota: str) -> bool:
+        """At least one stays: of those to be seen, and of all."""
+        return not self.shown(quota) or self.connected() != [quota] and sum(map(self.shown, watch.NAMES)) > 1
 
     def theme_choice(self) -> str:
         choice = self.settings.get("theme")
@@ -728,9 +815,10 @@ def run_tray(w: Widget):
     from . import autostart
 
     def ring_item(quota: str):
-        return pystray.MenuItem(watch.NAMES[quota], lambda i, it: w.flip_shown(quota),
+        return pystray.MenuItem(lambda it: watch.NAMES[quota] + (" (연결 안 됨)" if w.states[quota] == OFF else ""),
+                                lambda i, it: w.flip_shown(quota),
                                 checked=lambda it: w.shown(quota),
-                                enabled=lambda it: not w.shown(quota) or sum(map(w.shown, watch.NAMES)) > 1)
+                                enabled=lambda it: w.can_flip(quota))
 
     def theme_item(choice: str):
         return pystray.MenuItem(theme.CHOICES[choice], lambda i, it: w.pick_theme(choice),
@@ -757,6 +845,8 @@ def run_tray(w: Widget):
 
     def ready(i) -> None:
         i.visible = True
+        w.refresh_menu = i.update_menu
+        i.update_menu()
         w.notify = i.notify  # only once the icon is up, or the first alert would be lost
 
     icon.run_detached(ready)
