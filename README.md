@@ -165,7 +165,7 @@ Claude Code의 로그인 기간이 끝났습니다. `로그인`을 누르면 창
 
 <br>
 
-[Peddy](https://github.com/addy-x/peddy)는 작업 표시줄을 돌아다니는 펫입니다. AI Battery가 저장한 값과 연결 상태를 읽어 같은 항목을 말풍선으로도 보여 줍니다. 서로 없어도 따로 쓸 수 있습니다.
+[Peddy](https://github.com/addy-x/peddy)는 작업 표시줄을 돌아다니는 펫입니다. AI Battery가 저장한 값과 연결 상태를 읽어 같은 항목을 말풍선으로도 보여 줍니다(Peddy 0.7.0부터). 서로 없어도 따로 쓸 수 있습니다.
 
 </details>
 
