@@ -2,7 +2,7 @@
 
 Gemini와 Claude의 남은 사용량을 화면 구석에 원형 게이지로 띄워 두는 작은 Windows 위젯입니다.
 
-**[⬇ 설치 파일 내려받기 (AI-Battery-Setup.zip)](https://github.com/addy-x/ai-battery/releases/latest/download/AI-Battery-Setup.zip)** · [변경 기록](CHANGELOG.md) · [모든 버전](https://github.com/addy-x/ai-battery/releases)
+**[⬇ 설치 파일 내려받기 (AI-Battery-Setup.zip)](https://github.com/addy-x/ai-battery/releases/latest/download/AI-Battery-Setup.zip)** · [버전 기록](#버전-기록)
 
 ![라이트 테마와 다크 테마의 상세 보기, 오른쪽 아래는 평소의 작은 위젯](docs/images/themes.png)
 
@@ -26,8 +26,9 @@ Gemini와 Claude의 남은 사용량을 화면 구석에 원형 게이지로 띄
 4. [트레이 메뉴](#트레이-메뉴)
 5. [자주 묻는 질문](#자주-묻는-질문)
 6. [값을 읽는 방법과 개인 정보](#값을-읽는-방법과-개인-정보)
-7. [개발](#개발)
-8. [라이선스](#라이선스)
+7. [버전 기록](#버전-기록)
+8. [개발](#개발)
+9. [라이선스](#라이선스)
 
 ## 시작하기
 
@@ -218,6 +219,20 @@ Claude Code의 로그인 기간이 끝났습니다. `로그인`을 누르면 창
 
 </details>
 
+## 버전 기록
+
+최신 버전이 위에 있습니다. 바뀐 점 전체는 [변경 기록](CHANGELOG.md)에, 설치 파일은 [Releases](https://github.com/addy-x/ai-battery/releases)에 있습니다. Releases에는 첫 공개 버전인 1.0.5부터 있습니다.
+
+| 버전 | 나온 날 | 바뀐 점 |
+|---|---|---|
+| 1.1.0 | 2026-12-24 | 연결된 서비스만 표시, 로그인이 만료되면 느낌표로 안내, Peddy와 같은 항목 표시 |
+| 1.0.5 | 2026-12-23 | 화면 배율이 100%보다 클 때 글자가 겹치던 문제를 고침, MIT 라이선스, 첫 공개 릴리스 |
+| 1.0.4 | 공개 전 | 더블클릭으로 설치하는 설치 파일 |
+| 1.0.3 | 공개 전 | 로그인할 때 자동 실행, 불투명도 0~100% |
+| 1.0.2 | 공개 전 | Claude 로그인 기간이 끝나면 창으로 알리고 바로 로그인 |
+| 1.0.1 | 공개 전 | 오류가 나도 멈추지 않음, 새 모델 저절로 표시, Claude 로그인 자동 갱신 |
+| 1.0.0 | 공개 전 | 첫 설치판. 원형 게이지, 상세 보기, 알림, 테마 |
+
 ## 개발
 
 ```powershell
@@ -234,6 +249,7 @@ powershell -ExecutionPolicy Bypass -File packaging\install.ps1   # 빌드한 것
 - 테스트는 실제 `~/.claude` 파일과 사용량 주소에 손대지 않습니다.
 - 연결됐는지는 `ai_battery/connection.py`에서만 정합니다.
 - 색은 `ai_battery/theme.py`에 모여 있습니다.
+- 새 버전을 낼 때는 `ai_battery/__init__.py`의 버전, CHANGELOG, 이 README의 버전 기록 표를 같은 버전으로 고칩니다.
 
 이 README의 그림은 앱의 그리기 코드에 예시 값을 넣어 만든 것입니다.
 

@@ -1,6 +1,6 @@
 # AI Battery 변경 기록
 
-최신 버전이 위에 있습니다. 사용법은 [README](README.md)에 있고, 설치 파일은 [Releases](https://github.com/addy-x/ai-battery/releases)에서 내려받습니다.
+최신 버전이 위에 있습니다. 사용법은 [README](README.md)에 있고, 1.0.5부터의 설치 파일은 [Releases](https://github.com/addy-x/ai-battery/releases)에서 내려받습니다.
 
 ## 1.1.0 (2026-12-24)
 
