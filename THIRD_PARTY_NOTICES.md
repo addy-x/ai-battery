@@ -1,6 +1,6 @@
 # 함께 쓰는 라이브러리의 라이선스
 
-AI Battery는 [MIT License](LICENSE)입니다. (Copyright (c) 2026 ADER) 설치 파일에는 아래 프로그램이 함께 들어가며, 각각 자기 라이선스를 따릅니다.
+AI Battery는 [MIT License](LICENSE)입니다. (Copyright (c) 2026 Addy) 설치 파일에는 아래 프로그램이 함께 들어가며, 각각 자기 라이선스를 따릅니다.
 
 | 이름 | 쓰는 곳 | 라이선스 | 전문 (설치 폴더의 `licenses`) |
 |---|---|---|---|

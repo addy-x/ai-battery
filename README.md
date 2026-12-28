@@ -255,7 +255,7 @@ powershell -ExecutionPolicy Bypass -File packaging\install.ps1   # 빌드한 것
 
 ## 라이선스
 
-AI Battery는 [MIT License](LICENSE)입니다. (Copyright (c) 2026 ADER) 저작권 표시와 라이선스 글만 남기면 누구나 쓰고, 고치고, 나눠 줄 수 있습니다.
+AI Battery는 [MIT License](LICENSE)입니다. (Copyright (c) 2026 Addy) 저작권 표시와 라이선스 글만 남기면 누구나 쓰고, 고치고, 나눠 줄 수 있습니다.
 
 함께 쓰는 라이브러리는 각자의 라이선스를 따릅니다. 전체 목록은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있고, 전문은 설치 폴더의 `licenses`에 들어 있습니다.
 
